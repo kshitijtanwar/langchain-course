@@ -10,6 +10,7 @@ from typing import List
 from langchain_core.tools import tool
 from langchain_core.messages import HumanMessage
 from langchain_tavily import TavilySearch
+from langchain_google_genai import ChatGoogleGenerativeAI
 
 
 class Source(BaseModel):
@@ -28,7 +29,8 @@ class AgentResponse(BaseModel):
     )
 
 
-llm = ChatOllama(model="gemma4:cloud")
+# llm = ChatOllama(model="gemma4:cloud")
+llm = ChatGoogleGenerativeAI(model="gemini-flash-latest")
 
 tools = [TavilySearch()]
 agent = create_agent(
@@ -39,7 +41,7 @@ agent = create_agent(
 
 
 def main():
-    result = agent.invoke({"messages": [HumanMessage(content="what is CJP India?")]})
+    result = agent.invoke({"messages": [HumanMessage(content="what is Cockroach Janta Party? Explain me what happened and what it lead to in recent days.")]})
     print(result)
 
 
