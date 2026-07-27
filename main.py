@@ -15,8 +15,8 @@ model = "gemini-3.5-flash"
 
 class AgentResponse(BaseModel):
     """Schema for agent response with answer and sources"""
+
     answer: str = Field(description="The agent's answer to the query")
-    
 
 
 @tool
@@ -48,32 +48,78 @@ def apply_discount(tier: str, price: float) -> float:
     return discounted_price
 
 
-@traceable
+@traceable(name="LangChain Agent Loop")
 def run_agent(query: str) -> str:
     """Run the agent with the given query and return the result for discount for a particular product with a specific tier."""
-    # print(f"Running agent with query: {query}")
-    # pass
-    llm = ChatGoogleGenerativeAI(model=model, temperature=0)
     tools = [get_product_price, apply_discount]
-    agent = create_agent(model=llm, tools=tools, response_format=AgentResponse)
+    tools_dict = {tool.name: tool for tool in tools}
+    llm = ChatGoogleGenerativeAI(model=model, temperature=0)
+    llm_with_tools = llm.bind_tools(tools)
 
-    agent_response = agent.invoke(
-        {
-            "messages": [
-                SystemMessage(
-                    content="You are a helpful assistant that provides product prices and applies discounts based on membership tiers."
-                ),
-                HumanMessage(content=query),
-            ]
-        }
-    )
-    return agent_response
+    print(f"Question: {query}")
+    print("=" * 60)
+
+    messages = [
+        SystemMessage(
+            content=(
+                "You are a helpful shopping assistant. "
+                "You have access to a product catalog tool "
+                "and a discount tool.\n\n"
+                "STRICT RULES — you must follow these exactly:\n"
+                "1. NEVER guess or assume any product price. "
+                "You MUST call get_product_price first to get the real price.\n"
+                "2. Only call apply_discount AFTER you have received "
+                "a price from get_product_price. Pass the exact price "
+                "returned by get_product_price — do NOT pass a made-up number.\n"
+                "3. NEVER calculate discounts yourself using math. "
+                "Always use the apply_discount tool.\n"
+                "4. If the user does not specify a discount tier, "
+                "ask them which tier to use — do NOT assume one."
+            )
+        ),
+        HumanMessage(content=query),
+    ]
+
+    for iteration in range(1, MAX_ITERATIONS + 1):
+        print(f"\n--- Iteration {iteration} ---")
+
+        ai_message = llm_with_tools.invoke(messages)
+
+        tool_calls = ai_message.tool_calls
+
+        # If no tool calls, this is the final answer
+        if not tool_calls:
+            print(f"\nFinal Answer: {ai_message.content}")
+            return ai_message.content
+
+        # Process only the FIRST tool call — force one tool per iteration
+        tool_call = tool_calls[0]
+        tool_name = tool_call.get("name")
+        tool_args = tool_call.get("args", {})
+        tool_call_id = tool_call.get("id")
+
+        print(f"  [Tool Selected] {tool_name} with args: {tool_args}")
+
+        tool_to_use = tools_dict.get(tool_name)
+        if tool_to_use is None:
+            raise ValueError(f"Tool '{tool_name}' not found")
+
+        observation = tool_to_use.invoke(tool_args)
+
+        print(f"  [Tool Result] {observation}")
+
+        messages.append(ai_message)
+        messages.append(
+            ToolMessage(content=str(observation), tool_call_id=tool_call_id)
+        )
+
+    print("ERROR: Max iterations reached without a final answer")
+    return None
 
 
 def main():
     print("Starting the agent...\n")
-    response = run_agent("What is the price of a headphone for a bronze member?")
-    print(response['structured_response'].answer)
+    run_agent("What is the price of a headphone for a bronze member?")
 
 
 if __name__ == "__main__":
